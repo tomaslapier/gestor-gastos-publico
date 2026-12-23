@@ -1,0 +1,1215 @@
+{
+  "name": "Gestor de gastos - Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 10
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        912,
+        336
+      ],
+      "id": "468ee1ed-5a63-417b-b423-61ab962fcabe",
+      "name": "01 - Tick Polling"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst offset = staticData.lastUpdateId ? staticData.lastUpdateId + 1 : 0;\nreturn [{ json: { offset } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        336
+      ],
+      "id": "90c7629e-fcda-4e70-953d-e99627b75620",
+      "name": "02 - Preparar Offset"
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot__TELEGRAM_BOT_TOKEN__/getUpdates",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "offset",
+              "value": "={{ $json.offset }}"
+            },
+            {
+              "name": "timeout",
+              "value": "0"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1360,
+        336
+      ],
+      "id": "33f05ddb-50a2-42c8-8aa2-f6a32f9c075f",
+      "name": "03 - Telegram GetUpdates",
+      "retryOnFail": false,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst updates = response.result || [];\n\nif (updates.length === 0) {\n  return [];\n}\n\n// Quién puede usar el bot se controla en el nodo 05 (TELEGRAM_USER_IDS).\n// Vacío [] = no filtra por chat.\nconst CHATS_AUTORIZADOS = [];\n\nconst estaAutorizado = (chatId) => {\n  if (CHATS_AUTORIZADOS.length === 0) return true;\n  return CHATS_AUTORIZADOS.includes(String(chatId));\n};\n\nconst staticData = $getWorkflowStaticData('global');\nlet maxId = staticData.lastUpdateId || 0;\nconst validMessages = [];\n\nfor (const u of updates) {\n  if (u.update_id > maxId) {\n    maxId = u.update_id;\n  }\n\n  // 1) Mensajes de texto o notas de voz\n  if (u.message && (u.message.text || u.message.voice)) {\n    const chatId = u.message.chat?.id;\n    if (chatId !== undefined && chatId !== null && estaAutorizado(chatId)) {\n      validMessages.push({\n        json: {\n          update_id: u.update_id,\n          message: u.message\n        }\n      });\n    }\n    continue;\n  }\n\n  // 2) Clics en botones Inline\n  if (u.callback_query && u.callback_query.data && u.callback_query.message?.chat?.id !== undefined) {\n    const cbChatId = u.callback_query.message.chat.id;\n    if (estaAutorizado(cbChatId)) {\n      validMessages.push({\n        json: {\n          update_id: u.update_id,\n          callback_query: u.callback_query\n        }\n      });\n    }\n    continue;\n  }\n}\n\nstaticData.lastUpdateId = maxId;\nreturn validMessages;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1584,
+        336
+      ],
+      "id": "9f9adf9b-1c82-4dc5-aa08-089fc84629f8",
+      "name": "04 - Filtrar Updates"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1808,
+        368
+      ],
+      "id": "c33ac967-5a96-48a8-89ba-5f1b0b2aabf8",
+      "name": "05 - ¿Hay Updates?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "f1b9cbdd-d4d2-4bff-8b8c-e38e08ebf617",
+              "leftValue": "={{ $json.message.voice.file_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2576,
+        144
+      ],
+      "id": "91c8aaf0-db11-4490-8b28-85ccb047417c",
+      "name": "FIN - ¿Es Audio?"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.telegram.org/bot__TELEGRAM_BOT_TOKEN__/getFile?file_id={{ $json.message.voice.file_id }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2800,
+        48
+      ],
+      "id": "24b0c3f2-0bdd-45a1-ac95-897a25c92f83",
+      "name": "FIN - GetFile Audio",
+      "retryOnFail": true,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "url": "=https://api.telegram.org/file/bot__TELEGRAM_BOT_TOKEN__/{{ $json.result.file_path }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Connection",
+              "value": "close"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          },
+          "timeout": 25000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3024,
+        48
+      ],
+      "id": "1921b75a-b3b4-4273-ac80-a7105527ccb0",
+      "name": "FIN - Descargar Audio",
+      "retryOnFail": true,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{\n  json: {\n    es_audio: false,\n    texto_usuario: $json.message.text\n  },\n  pairedItem: { item: 0 }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3248,
+        224
+      ],
+      "id": "f06fc295-3eb6-410e-854d-fe89fd7eca30",
+      "name": "FIN - Preparar Texto"
+    },
+    {
+      "parameters": {
+        "jsCode": "const buffer = await this.helpers.getBinaryDataBuffer(0, 'data');\nreturn [{\n  json: {\n    es_audio: true,\n    audio_base64: buffer.toString('base64'),\n    mime_type: 'audio/ogg'\n  },\n  pairedItem: { item: 0 }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3248,
+        48
+      ],
+      "id": "d88e9fc8-dc6a-46bf-8b55-891dd588597f",
+      "name": "FIN - Audio a Base64"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  (SELECT COALESCE(json_agg(c), '[]'::json) FROM (SELECT id, nombre, moneda FROM cuentas WHERE activa = TRUE ORDER BY id) c) AS cuentas,\n  (SELECT COALESCE(json_agg(cat), '[]'::json) FROM (SELECT id, nombre, tipo FROM categorias WHERE activa = TRUE ORDER BY id) cat) AS categorias,\n  (SELECT COALESCE(json_agg(s), '[]'::json) FROM vista_saldos_cuentas s) AS saldos,\n  (SELECT COALESCE(json_agg(m), '[]'::json) FROM (\n    SELECT mov.id, mov.fecha, mov.tipo, mov.monto, mov.moneda,\n           co.nombre AS cuenta_origen, cd.nombre AS cuenta_destino,\n           cat.nombre AS categoria, mov.descripcion\n    FROM movimientos mov\n    JOIN cuentas co ON mov.cuenta_origen_id = co.id\n    LEFT JOIN cuentas cd ON mov.cuenta_destino_id = cd.id\n    LEFT JOIN categorias cat ON mov.categoria_id = cat.id\n    ORDER BY mov.fecha DESC, mov.id DESC\n    LIMIT 60\n  ) m) AS ultimos_movimientos,\n  (SELECT COALESCE(json_agg(h), '[]'::json) FROM (\n    SELECT LOWER(TRIM(descripcion)) AS d, categoria_id AS c, COUNT(*)::int AS n\n    FROM movimientos\n    WHERE categoria_id IS NOT NULL AND TRIM(COALESCE(descripcion, '')) <> ''\n      AND fecha >= CURRENT_DATE - INTERVAL '24 months'\n    GROUP BY 1, 2\n  ) h) AS historial;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        3504,
+        48
+      ],
+      "id": "24ee50e4-3b43-47ce-a701-dc167fbb21cb",
+      "name": "FIN - Leer Contexto DB"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Mensaje del usuario (audio o texto)\nconst leer = (nodo) => { try { return $(nodo).first().json; } catch (e) { return null; } };\nconst audio = leer('FIN - Audio a Base64');\nconst entrada = audio?.es_audio ? audio : leer('FIN - Preparar Texto');\nconst chatId = String($('04 - Filtrar Updates').first().json.message.chat.id);\n\n// 2. Movimiento que quedó esperando un dato\nconst staticData = $getWorkflowStaticData('global');\ndelete staticData.borradoresFinanzas;\nconst st = (staticData.pendientes || {})[chatId];\nconst pendiente = st && Date.now() - st.ts < 2 * 60 * 60 * 1000 ? st.items[0] : null;\n\n// 3. Contexto de la base\nconst db = $('FIN - Leer Contexto DB').first().json;\nconst cuentas = db.cuentas || [];\nconst categorias = db.categorias || [];\nconst nombres = (lista) => lista.map(x => x.nombre).join(', ');\n\nconst hoyArg = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' });\nconst diaSemana = new Date().toLocaleDateString('es-AR', { weekday: 'long', timeZone: 'America/Argentina/Buenos_Aires' });\n\nconst nombreDe = (lista, id) => lista.find(x => x.id === id)?.nombre || '';\nconst bloquePendiente = pendiente\n  ? `HAY UN MOVIMIENTO PENDIENTE al que le falta un dato, y el bot acaba de preguntarlo:\n${JSON.stringify({\n    tipo: pendiente.tipo || '', monto: pendiente.monto || 0, fecha: pendiente.fecha, descripcion: pendiente.descripcion || '',\n    cuenta_origen: nombreDe(cuentas, pendiente.origen), cuenta_destino: nombreDe(cuentas, pendiente.destino), categoria: nombreDe(categorias, pendiente.categoria)\n  })}\n- Si el mensaje contesta esa pregunta o corrige ese movimiento: accion=\"registrar\", \"responde_pendiente\": true, y el PRIMER elemento de \"movimientos\" es ese mismo movimiento COMPLETADO: sus datos actuales más los que aporta este mensaje. Ejemplo: pendiente de 7000 sin cuenta ni descripción, y el mensaje es \"fue en el dentista con el banco\": monto 7000, descripcion \"dentista\", categoria \"Salud\" con categoria_segura true, cuenta_origen \"banco\". Lo que siga faltando va en \"\".\n- Si el mensaje es un movimiento nuevo (trae su propio monto y motivo) o pide otra cosa: \"responde_pendiente\": false.`\n  : 'No hay ningún movimiento pendiente: \"responde_pendiente\" es siempre false.';\n\nconst systemPrompt = `Sos un asistente de finanzas personales en Argentina. Hoy es ${diaSemana} ${hoyArg}.\nPrimero completá \"transcripcion\": si es audio, la transcripción literal y completa, palabra por palabra; si es texto, \"\".\nNo corrijas ni completes nombres de cuentas en la transcripción: escribí lo que se dijo. \"MP\" y \"mercado pago\" son lo mismo.\nDespués elegí EXACTAMENTE UNA acción:\n\n1) \"registrar\": cuenta uno o varios gastos, ingresos o transferencias, aunque falten datos, o contesta la pregunta pendiente.\n2) \"cancelar\": pide cancelar o anular lo pendiente (\"cancelar\", \"dejá\", \"olvidate\").\n3) \"ver_saldos\": pregunta cuánta plata hay o el saldo de una cuenta. \"cuenta\": la cuenta que nombró, o \"\" si pidió el total. NUNCA uses \"consultar\" para saldos.\n4) \"listar_movimientos\": pide ver los últimos movimientos. \"cuenta\": la que nombró o \"\". \"limite\": entre 1 y 20 (5 si no aclara). NUNCA uses \"consultar\" para listar.\n5) \"borrar_movimiento\": pide borrar un movimiento ya guardado. \"ultimo\": true si dijo \"el último\". \"indice_lista\": posición en la lista (\"borrá el 3\" -> 3). \"movimiento_id\": número de #ID (\"borrá el #7\" -> 7). \"cuenta\": la que nombró o \"\".\n6) \"consultar\": análisis o preguntas por categoría o período (\"cuánto gasté en transporte este mes\"). Contestá en \"respuesta_consulta\". No sumes ARS con USD.\n\nLo que no aplique va en \"\", 0, false o lista vacía.\n\nCÓMO ARMAR \"movimientos\" (solo para \"registrar\"):\nUn elemento por cada operación, en el orden en que se dijeron. NO juntes montos de cosas distintas, NO repitas una operación y NO omitas ninguna. Si el usuario se corrige (\"5 mil, no, 6 mil\"), cargá solo la versión corregida.\n- \"frase\": las palabras literales del usuario que hablan de ESA operación, incluida la cuenta si la nombró para ella. Si una misma cuenta vale claramente para varias (\"todo con mp\", \"con el banco pagué luz, agua y gas\"), repetí esas palabras en la frase de cada una.\n- \"tipo\": \"Gasto\", \"Ingreso\", \"Transferencia\" o \"Sin definir\". Pasar plata entre cuentas propias es \"Transferencia\". Sacar plata del cajero es una Transferencia hacia Efectivo. Pagarle a otra persona o comercio es \"Gasto\".\n- \"monto\": número. \"5 mil\" o \"5 lucas\" = 5000; \"150k\" = 150000; \"un palo\" = 1000000. Si no lo dijo, 0.\n- \"moneda\": \"USD\" solo si habla de dólares, si no \"ARS\".\n- \"fecha\": AAAA-MM-DD; hoy si no aclara.\n- \"descripcion\": en qué fue, corto y con las palabras del usuario, sin el monto ni la cuenta (\"arreglo de sillón\", \"nafta\"). En transferencias, \"\" salvo que dé un motivo.\n\nCUENTAS (\"cuenta_origen\" y \"cuenta_destino\"):\n- Cuentas que existen: ${nombres(cuentas)}.\n- \"mp\" es Mercado Pago y \"efvo\" es Efectivo.\n- Si NO nombró la cuenta para esa operación, dejala en \"\". PROHIBIDO adivinarla, usar una por defecto o copiarla de otra operación o de movimientos anteriores.\n- Si la nombró de forma ambigua (por ejemplo, hay varias cuentas del mismo banco y no dice cuál), devolvé lo que dijo sin elegir.\n- El nombre de una persona a la que se le compra o regala algo no es una cuenta.\n- Gasto: \"cuenta_origen\" es de donde salió la plata. Ingreso: \"cuenta_origen\" es donde entró. \"cuenta_destino\" queda \"\".\n- Transferencia: \"cuenta_origen\" es de donde SALE y \"cuenta_destino\" adonde LLEGA (\"pasé de A a B\", \"mandé a B desde A\", \"en B recibí de A\": origen A, destino B). Si falta una de las dos, dejala en \"\".\n\nCATEGORÍA (en transferencias \"\" y lista vacía):\n- Gasto: ${nombres(categorias.filter(c => c.tipo === 'Gasto'))}.\n- Ingreso: ${nombres(categorias.filter(c => c.tipo === 'Ingreso'))}.\n- \"categoria\": la más probable, con el nombre exacto, o \"\" si no dijo en qué fue.\n- \"categoria_segura\": true solo si nombró la categoría o es evidente y ninguna otra encaja: \"nafta\" o \"colectivo\" -> \"Transporte\", súper, verdulería o comida -> \"Alimentación\", comida de mascotas -> \"Mascotas\", luz, gas, agua o internet -> \"Servicios\", \"farmacia\" -> \"Salud\", \"sueldo\" -> \"Salario\". Usá solo categorías de las listas de arriba.\n- \"categoria_segura\": false si podría ir en más de una: arreglos, reparaciones, muebles, cosas para la casa, herramientas, electrónica, trámites, compras sin detalle.\n- \"categorias_sugeridas\": cuando no es segura, 2 o 3 nombres exactos ordenados por probabilidad. Si no dijo en qué fue, lista vacía.\n- PROHIBIDO deducir la categoría por el nombre de la cuenta.\n- \"Sin identificar\" con categoria_segura true ÚNICAMENTE si dice \"no sé en qué\", \"ni idea\" o \"no me acuerdo\". \"Otros\" solo si dice \"varios\" u \"otros\".\n- \"Tarjeta\" con categoria_segura true, solo en gastos, para compras en cuotas o cuotas de tarjeta (\"cuota 1/3 de la silla\", \"3/6 zapatillas\") y para resumen, pago mínimo, sellos o impuestos de la tarjeta de crédito, sin importar el producto. NO la uses para tarjeta de débito, cuotas fijas (facultad, alquiler, colegio, gym, obra social, seguro), impuestos de vehículos, municipales o de suscripciones, ni para fechas o cantidades (\"05/06\", \"1/2 kg\").\n\n${bloquePendiente}\n\nSALDOS ACTUALES (solo para analizar):\n${JSON.stringify(db.saldos || [])}\n\nÚLTIMOS MOVIMIENTOS (solo para analizar; nunca para completar datos de una carga):\n${JSON.stringify(db.ultimos_movimientos || [])}`;\n\nconst S = { type: 'STRING' };\nconst N = { type: 'NUMBER' };\nconst B = { type: 'BOOLEAN' };\nconst objeto = (properties) => ({ type: 'OBJECT', properties, required: Object.keys(properties), propertyOrdering: Object.keys(properties) });\n\nconst payload = {\n  systemInstruction: { parts: [{ text: systemPrompt }] },\n  contents: [{\n    role: 'user',\n    parts: entrada.es_audio\n      ? [{ inlineData: { mimeType: entrada.mime_type, data: entrada.audio_base64 } }]\n      : [{ text: entrada.texto_usuario }]\n  }],\n  generationConfig: {\n    temperature: 0.1,\n    responseMimeType: 'application/json',\n    responseSchema: objeto({\n      transcripcion: S,\n      accion: { type: 'STRING', enum: ['registrar', 'consultar', 'cancelar', 'ver_saldos', 'listar_movimientos', 'borrar_movimiento'] },\n      responde_pendiente: B,\n      movimientos: {\n        type: 'ARRAY',\n        items: objeto({\n          frase: S,\n          tipo: { type: 'STRING', enum: ['Gasto', 'Ingreso', 'Transferencia', 'Sin definir'] },\n          monto: N,\n          moneda: { type: 'STRING', enum: ['ARS', 'USD'] },\n          fecha: S,\n          descripcion: S,\n          cuenta_origen: S,\n          cuenta_destino: S,\n          categoria: S,\n          categoria_segura: B,\n          categorias_sugeridas: { type: 'ARRAY', items: S }\n        })\n      },\n      cuenta: S,\n      limite: N,\n      ultimo: B,\n      indice_lista: N,\n      movimiento_id: N,\n      respuesta_consulta: S\n    })\n  }\n};\n\nreturn [{\n  json: {\n    payload, chatId, updateId: $('04 - Filtrar Updates').first().json.update_id, cuentas, categorias,\n    historial: db.historial || [],\n    mensajeUsuario: entrada.es_audio ? '' : String(entrada.texto_usuario || '')\n  },\n  pairedItem: { item: 0 }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3696,
+        48
+      ],
+      "id": "e8004d4d-941f-4346-a1fa-b4b07f6c4441",
+      "name": "FIN - Armar Request Gemini"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-goog-api-key",
+              "value": "__GEMINI_API_KEY__"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3920,
+        48
+      ],
+      "id": "d58bb29c-84a2-46b2-9e19-28edf43c6029",
+      "name": "FIN - Consultar Gemini",
+      "retryOnFail": true,
+      "waitBetweenTries": 3000,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Funciones compartidas: este bloque es idéntico en \"05b - Router Rápido\" y \"FIN - Parsear IA\" =====\nconst TTL_PENDIENTES_MS = 2 * 60 * 60 * 1000;\n\nconst escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\n// Unifica acentos, apodos y abreviaturas: \"MP Ana\" y \"mercado pago ana\" dan el mismo resultado\nconst normCuenta = (s) => String(s ?? '')\n  .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()\n  .replace(/u\\$[sd]?|us\\$/g, ' usd ')\n  .replace(/\\b(?:mercado\\s*pago|m\\.?\\s?p|eme\\s*pe)\\b/g, ' mercadopago ')\n  .replace(/\\b(?:efectivo|efvo|efect|cash)\\b/g, 'efectivo')\n  .replace(/\\bpay\\s*pal\\b/g, 'paypal')\n  .replace(/\\b(?:dolar|dolares|usd)\\b/g, 'usd')\n  .replace(/\\b(?:peso|pesos|ars)\\b/g, 'ars')\n  .replace(/[^a-z0-9]+/g, ' ').trim();\n\nconst PALABRAS_VACIAS = new Set(['en', 'de', 'del', 'desde', 'con', 'por', 'la', 'el', 'lo', 'los', 'las', 'a', 'al', 'para', 'y', 'mi', 'su',\n  'es', 'era', 'fue', 'salio', 'entro', 'cuenta', 'monto', 'invertido', 'categoria', 'un', 'una']);\nconst palabras = (s) => normCuenta(s).split(' ').filter(t => t && !PALABRAS_VACIAS.has(t));\nconst esMoneda = (t) => t === 'usd' || t === 'ars';\nconst palabrasCuenta = (c) => [...new Set([...palabras(c.nombre), c.moneda === 'USD' ? 'usd' : 'ars'])];\n\n// Cuentas cuyo nombre contiene todas las palabras dadas. Solo la moneda no alcanza para identificar una cuenta.\nconst cuentasCon = (toks, cuentas) => toks.some(t => !esMoneda(t))\n  ? cuentas.filter(c => { const pc = palabrasCuenta(c); return toks.every(t => pc.includes(t)); })\n  : [];\n\nconst buscarCuentas = (raw, cuentas) => {\n  const toks = [...new Set(palabras(raw))];\n  if (!toks.length) return [];\n  const directas = cuentasCon(toks, cuentas);\n  if (directas.length) return directas;\n  // Ignora palabras que no son de ninguna cuenta (\"mp ana de casa\")\n  return cuentasCon(toks.filter(t => cuentas.some(c => palabrasCuenta(c).includes(t))), cuentas);\n};\n\nconst plata = (n, moneda) => (moneda === 'USD' ? 'US$ ' : '$') + Number(n || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 });\n\n// Un pendiente guarda: id, fecha, tipo, monto, moneda, origen, destino, categoria (ids), descripcion, cand_origen, cand_destino, sugeridas, solo_usd, aviso\nconst faltante = (d) => {\n  if (!d.tipo) return 'tipo';\n  if (!(d.monto > 0)) return 'monto';\n  if (!d.origen) return 'origen';\n  if (d.tipo === 'Transferencia') return d.destino ? null : 'destino';\n  return d.categoria ? null : 'categoria';\n};\n\nconst cuentaPorId = (st, id) => st.cuentas.find(c => c.id === Number(id));\nconst categoriaPorId = (st, id) => st.categorias.find(c => c.id === Number(id));\n\nconst opcionesCuenta = (st, d, campo) => {\n  const otra = cuentaPorId(st, campo === 'origen' ? d.destino : d.origen);\n  const validas = st.cuentas.filter(c =>\n    c.id !== otra?.id &&\n    (!otra || c.moneda === otra.moneda) &&\n    (!d.solo_usd || c.moneda === 'USD'));\n  const cand = validas.filter(c => (d['cand_' + campo] || []).includes(c.id));\n  return cand.length > 1 ? cand : validas;\n};\n\nconst resumir = (st, d) => {\n  const partes = [`<b>${d.tipo || 'Movimiento'}</b>${d.monto > 0 ? ` de <b>${plata(d.monto, d.moneda)}</b>` : ''}`];\n  if (d.descripcion) partes.push(escHtml(d.descripcion));\n  const o = cuentaPorId(st, d.origen), de = cuentaPorId(st, d.destino), cat = categoriaPorId(st, d.categoria);\n  if (d.tipo === 'Transferencia' && (o || de)) partes.push(`${escHtml(o?.nombre || '¿?')} → ${escHtml(de?.nombre || '¿?')}`);\n  else if (o) partes.push(escHtml(o.nombre));\n  if (cat) partes.push(escHtml(cat.nombre));\n  return partes.join(' · ');\n};\n\nconst enFilas = (botones, n) => {\n  const filas = [];\n  for (let i = 0; i < botones.length; i += n) filas.push(botones.slice(i, i + n));\n  return filas;\n};\n\n// Pregunta por el primer dato que le falta al primer pendiente\nconst preguntar = (st, verTodas = false) => {\n  const d = st.items[0];\n  const campo = faltante(d);\n  const boton = (text, valor) => ({ text, callback_data: `p:${d.id}:${campo}:${valor}` });\n  let consulta = '';\n  let teclado = [];\n\n  if (campo === 'tipo') {\n    consulta = '¿Fue un gasto, un ingreso o una transferencia?';\n    teclado = enFilas([boton('Gasto', 'Gasto'), boton('Ingreso', 'Ingreso'), boton('Transferencia', 'Transferencia')], 3);\n  } else if (campo === 'monto') {\n    consulta = '¿De cuánto fue? Escribime el monto.';\n  } else if (campo === 'origen' || campo === 'destino') {\n    consulta = campo === 'destino' ? '¿A qué cuenta fue?' : (d.tipo === 'Ingreso' ? '¿A qué cuenta entró?' : '¿De qué cuenta salió?');\n    teclado = enFilas(opcionesCuenta(st, d, campo).map(c => boton(c.nombre, c.id)), 2);\n  } else {\n    const delTipo = st.categorias.filter(c => c.tipo === d.tipo);\n    const sugeridas = (d.sugeridas || []).map(id => categoriaPorId(st, id)).filter(Boolean);\n    const frecuentes = (st.frecuentes || []).map(id => delTipo.find(c => c.id === id)).filter(Boolean).slice(0, 6);\n    const lista = verTodas ? delTipo : (sugeridas.length ? sugeridas : frecuentes);\n    consulta = sugeridas.length && !verTodas ? '¿En qué categoría va? Te sugiero:' : '¿En qué categoría va?';\n    teclado = enFilas((lista.length ? lista : delTipo).map(c => boton(c.nombre, c.id)), verTodas ? 3 : 2);\n    if (!verTodas && lista.length) teclado.push([boton('📂 Otra', 0)]);\n  }\n  teclado.push([{ text: '❌ No guardar este', callback_data: `p:${d.id}:x:0` }]);\n\n  const aviso = d.aviso ? `⚠️ ${escHtml(d.aviso)}\\n` : '';\n  const quedan = st.items.length - 1;\n  return {\n    text: `❓ ${resumir(st, d)}\\n${aviso}${consulta}${quedan ? `\\n<i>Después te pregunto por ${quedan === 1 ? 'otro' : `otros ${quedan}`}.</i>` : ''}`,\n    reply_markup: { inline_keyboard: teclado }\n  };\n};\n\n// Completa un dato. Si origen y destino quedan incompatibles, vuelve a pedir el otro.\nconst completar = (st, d, campo, valor) => {\n  d.aviso = '';\n  if (campo === 'origen' || campo === 'destino') {\n    const elegida = cuentaPorId(st, valor);\n    if (!elegida) return false;\n    d[campo] = elegida.id;\n    d['cand_' + campo] = [];\n    revisarCuentas(st, d, campo === 'origen' ? 'destino' : 'origen');\n  } else if (campo === 'categoria') {\n    if (categoriaPorId(st, valor)?.tipo !== d.tipo) return false;\n    d.categoria = Number(valor);\n  } else {\n    d[campo] = valor;\n  }\n  return true;\n};\n\nconst revisarCuentas = (st, d, aBorrar = 'destino') => {\n  const o = cuentaPorId(st, d.origen);\n  const de = cuentaPorId(st, d.destino);\n  if (o && de && o.id === de.id) {\n    d[aBorrar] = null;\n    d.aviso = 'La cuenta de origen y la de destino no pueden ser la misma.';\n  } else if (o && de && o.moneda !== de.moneda) {\n    d[aBorrar] = null;\n    d.aviso = `No puedo pasar directo entre pesos y dólares (${o.nombre} y ${de.nombre}).`;\n  }\n  const ref = cuentaPorId(st, d.origen) || cuentaPorId(st, d.destino);\n  if (ref) d.moneda = ref.moneda;\n};\n\n// Saca de la cola lo que ya está completo y devuelve qué guardar\nconst sacarCompletos = (st) => {\n  const listos = st.items.filter(d => !faltante(d));\n  st.items = st.items.filter(d => faltante(d));\n  return listos.map(d => ({\n    fecha: d.fecha,\n    tipo: d.tipo,\n    monto: d.monto,\n    moneda: cuentaPorId(st, d.origen).moneda,\n    cuenta_origen_id: d.origen,\n    cuenta_destino_id: d.tipo === 'Transferencia' ? d.destino : null,\n    categoria_id: d.tipo === 'Transferencia' ? null : d.categoria,\n    descripcion: d.descripcion || ''\n  }));\n};\n\n// Arma la respuesta: guarda lo completo y, si queda algo dudoso, lo pregunta en el mismo mensaje\nconst avanzar = (staticData, chatId, st, encabezado = '') => {\n  const movimientos = sacarCompletos(st);\n  const pregunta = st.items.length ? preguntar(st) : null;\n  st.ts = Date.now();\n  if (st.items.length) staticData.pendientes[chatId] = st;\n  else delete staticData.pendientes[chatId];\n  if (movimientos.length) return { accion: 'registrar', chatId, movimientos, encabezado, pregunta };\n  return {\n    accion: 'responder_rapido',\n    chatId,\n    text: [encabezado, pregunta?.text].filter(Boolean).join('\\n\\n') || 'No quedó nada pendiente.',\n    ...(pregunta ? { reply_markup: pregunta.reply_markup } : {})\n  };\n};\n// ===== Fin de las funciones compartidas =====\n\nconst armado = $('FIN - Armar Request Gemini').first().json;\nconst { chatId, categorias, historial } = armado;\nconst cuentas = (armado.cuentas || []).filter(c => c.activa !== false);\n\nconst staticData = $getWorkflowStaticData('global');\nstaticData.pendientes = staticData.pendientes || {};\nstaticData.desambiguacionPendiente = staticData.desambiguacionPendiente || {};\nstaticData.ultimoListado = staticData.ultimoListado || {};\nstaticData.borradoPendiente = staticData.borradoPendiente || {};\n\nconst TTL_MS = 10 * 60 * 1000;\nconst salida = (json) => [{ json: { chatId, ...json }, pairedItem: { item: 0 } }];\nconst responder = (text, reply_markup) => salida({ accion: 'responder_rapido', text, ...(reply_markup ? { reply_markup } : {}) });\n\nlet data;\ntry {\n  data = JSON.parse($input.first().json.candidates[0].content.parts.map(p => p.text || '').join(''));\n} catch (e) {\n  return responder('⚠️ No pude procesar el mensaje. No guardé nada, mandámelo de nuevo en un ratito.');\n}\n\nconst esAudio = !armado.mensajeUsuario;\nconst textoCompleto = armado.mensajeUsuario || data.transcripcion || '';\nconst encabezado = esAudio && data.transcripcion ? `🎙 <i>“${escHtml(String(data.transcripcion).slice(0, 600))}”</i>` : '';\n\n// === Saldos, listados y borrados ===\nconst elegirCuenta = (op, limite, titulo) => {\n  const cands = buscarCuentas(data.cuenta, cuentas);\n  if (!cands.length) return { salida: responder(`⚠️ No encontré la cuenta \"${escHtml(data.cuenta)}\".`) };\n  if (cands.length === 1) return { id: cands[0].id };\n  staticData.desambiguacionPendiente[chatId] = { op, limite, candidatos: cands.map(c => ({ id: c.id, nombre: c.nombre, moneda: c.moneda })), ts: Date.now() };\n  return {\n    salida: responder(\n      `${titulo}\\n\\n${cands.map((c, i) => `${i + 1}. ${escHtml(c.nombre)}`).join('\\n')}\\n\\nTocá un botón o respondé con el número:`,\n      { inline_keyboard: [...cands.map(c => [{ text: c.nombre, callback_data: `pick_acc:${c.id}:${op}:${limite}` }]), [{ text: '❌ Cancelar', callback_data: 'cancel' }]] })\n  };\n};\n\nif (['ver_saldos', 'listar_movimientos', 'borrar_movimiento'].includes(data.accion)) {\n  delete staticData.desambiguacionPendiente[chatId];\n}\n\nif (data.accion === 'ver_saldos') {\n  if (!data.cuenta) return salida({ accion: 'ver_saldos', cuenta_id: 0 });\n  const r = elegirCuenta('bal', 1, '¿De cuál cuenta querés ver el saldo?');\n  return r.salida || salida({ accion: 'ver_saldos', cuenta_id: r.id });\n}\n\nif (data.accion === 'listar_movimientos') {\n  const limite = Math.min(Math.max(parseInt(data.limite, 10) || 5, 1), 20);\n  if (!data.cuenta) return salida({ accion: 'listar_movs', cuenta_id: 0, limite });\n  const r = elegirCuenta('list', limite, `¿De cuál querés ver los últimos ${limite} movimientos?`);\n  return r.salida || salida({ accion: 'listar_movs', cuenta_id: r.id, limite });\n}\n\nif (data.accion === 'borrar_movimiento') {\n  if (data.movimiento_id) {\n    return salida({ accion: 'buscar_para_borrar', movimiento_id: Math.max(0, parseInt(data.movimiento_id, 10) || 0), cuenta_id: 0 });\n  }\n  if (data.indice_lista) {\n    const cache = staticData.ultimoListado[chatId];\n    const idx = parseInt(data.indice_lista, 10);\n    if (!cache || Date.now() - cache.ts > TTL_MS || idx < 1 || idx > cache.items.length) {\n      return responder('⚠️ No tengo un listado vigente para ese número. Pedime primero los últimos movimientos.');\n    }\n    return salida({ accion: 'buscar_para_borrar', movimiento_id: cache.items[idx - 1].id, cuenta_id: 0 });\n  }\n  if (data.ultimo) {\n    if (!data.cuenta) return salida({ accion: 'buscar_para_borrar', movimiento_id: 0, cuenta_id: 0 });\n    const r = elegirCuenta('last_del', 1, '¿De cuál cuenta querés borrar el último movimiento?');\n    return r.salida || salida({ accion: 'buscar_para_borrar', movimiento_id: 0, cuenta_id: r.id });\n  }\n  return responder('Decime qué número de lista, #ID o si querés borrar el último.');\n}\n\n// === Carga de movimientos (uno o varios) ===\nconst hoyArg = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' });\nconst previo = staticData.pendientes[chatId];\nconst vigente = previo && Date.now() - previo.ts < TTL_PENDIENTES_MS ? previo : null;\nconst st = vigente || { items: [], sig: Number(armado.updateId) * 100 };\n\nif (data.accion === 'cancelar') {\n  const n = st.items.length;\n  delete staticData.pendientes[chatId];\n  delete staticData.borradoPendiente[chatId];\n  delete staticData.desambiguacionPendiente[chatId];\n  return responder(n ? `❌ Cancelado. No guardé ${n === 1 ? 'el movimiento pendiente' : `los ${n} movimientos pendientes`}.` : 'No había nada pendiente para cancelar.');\n}\n\nif (data.accion !== 'registrar') {\n  return salida({ accion: 'consultar', respuesta_consulta: data.respuesta_consulta });\n}\n\n// Regla obligatoria: cuotas, sellos e impuestos de tarjeta siempre van a \"Tarjeta\"\nconst esGastoTarjetaObligatorio = (tipo, textoOriginal, descripcion = '') => {\n  if (tipo !== 'Gasto') return false;\n\n  const t = `${textoOriginal || ''} ${descripcion || ''}`\n    .normalize('NFD')\n    .replace(/[\\u0300-\\u036f]/g, '')\n    .trim();\n  if (!t) return false;\n\n  // 1) Sellos, resumen, pago minimo o tarjeta (excluyendo tarjeta de debito)\n  if (/\\b(sello|sellos|imp\\.?\\s*sello|resumen|pago\\s*minimo)\\b/i.test(t)) {\n    return true;\n  }\n  if (/\\btarjetas?\\b/i.test(t) && !/\\btarjeta\\s+(?:de\\s+)?debito\\b/i.test(t)) {\n    return true;\n  }\n\n  // 2) Cuotas tipo \"1/3\", \"02/12\", \"2 de 6\"\n  const fracRe = /(?:^|[^\\d/])0?(\\d{1,2})\\s*(?:\\/|\\bde\\b)\\s*0?(\\d{1,2})(?![\\d/])/gi;\n  const tieneCuota = /\\bcuotas?\\b/i.test(t);\n  let m;\n  while ((m = fracRe.exec(t)) !== null) {\n    const x = Number(m[1]);\n    const y = Number(m[2]);\n    const before = t.slice(0, m.index);\n    const after = t.slice(m.index + m[0].length);\n\n    if (x >= 1 && x <= y && y >= 2 && y <= 36) {\n      if (/\\b(el|del|al|para\\s+el|venc|vto|vencimiento|fecha|dia)\\s*$/i.test(before)) continue;\n      if (/^\\s*(kg|kilo|kilos|g|gr|l|lt|litro|litros|doc|docena|m|cm|hs|h|km|paquete)\\b/i.test(after)) continue;\n      if (x === 1 && y === 2 && !tieneCuota) continue;\n      return true;\n    }\n  }\n\n  // 3) Palabra \"cuota\" excluyendo cuotas fijas no-tarjeta\n  const noCuotaRe = /\\b(facu|facultad|uni|universidad|jardin|colegio|escuela|club|gym|gimnasio|obra\\s*social|osde|seguro|alquiler|auto|moto|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\\b/i;\n  if (tieneCuota && !noCuotaRe.test(t)) {\n    return true;\n  }\n\n  // 4) Impuesto(s) excluyendo patente, municipales, vehiculos y suscripciones digitales\n  const noImpRe = /\\b(auto|moto|patente|municipal|municipalidad|muni|inmobiliario|rentas|afip|arca|monotributo|ganancias|onedrive|spotify|youtube|netflix|google|microsoft|steam|prime|disney|max|icloud|chatgpt|claude|gemini)\\b/i;\n  if (/\\bimpuestos?\\b/i.test(t) && !noImpRe.test(t)) {\n    return true;\n  }\n\n  return false;\n};\n\n// Historial propio: con qué categoría se cargaron antes notas parecidas\nconst raices = (s) => [...new Set(String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()\n  .split(/[^a-z0-9]+/).filter(t => t.length >= 4 && !['para', 'pago', 'compra', 'compre', 'gasto', 'cosas'].includes(t)).map(t => t.slice(0, 5)))];\nconst claveNota = (s) => String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();\nconst catPorNombre = (nombre, tipo) => {\n  const n = claveNota(nombre);\n  return n ? (categorias || []).find(c => c.tipo === tipo && claveNota(c.nombre) === n) : undefined;\n};\nconst tipoDeCategoria = new Map((categorias || []).map(c => [c.id, c.tipo]));\nconst hist = (historial || []).filter(h => tipoDeCategoria.has(h.c));\n\nconst deHistorial = (nota, tipo) => {\n  const delTipo = hist.filter(h => tipoDeCategoria.get(h.c) === tipo);\n  const clave = claveNota(nota);\n  const iguales = clave ? delTipo.filter(h => claveNota(h.d) === clave) : [];\n  const veces = iguales.reduce((a, h) => a + h.n, 0);\n  const segura = veces >= 2 && new Set(iguales.map(h => h.c)).size === 1 ? iguales[0].c : null;\n  const puntos = {};\n  for (const r of raices(nota)) {\n    const con = delTipo.filter(h => raices(h.d).includes(r));\n    const total = con.reduce((a, h) => a + h.n, 0);\n    for (const h of con) puntos[h.c] = (puntos[h.c] || 0) + h.n / (total + 1);\n  }\n  return { segura, parecidas: Object.entries(puntos).sort((a, b) => b[1] - a[1]).map(([c]) => Number(c)) };\n};\n\n// Solo acepta la cuenta que devolvió la IA si el usuario realmente la nombró en ese movimiento\nconst palabrasTexto = new Set(palabras(textoCompleto));\nconst ubicarCuenta = (raw, frase) => {\n  const cands = buscarCuentas(raw, cuentas);\n  if (cands.length !== 1) return { id: null, cand: cands.map(c => c.id) };\n  const dichas = new Set(palabras(frase).filter(t => palabrasTexto.has(t)));\n  const nombradas = cuentasCon(palabrasCuenta(cands[0]).filter(t => dichas.has(t)), cuentas);\n  return nombradas.length === 1 ? { id: nombradas[0].id, cand: [] } : { id: null, cand: nombradas.map(c => c.id) };\n};\n\nconst fechaValida = (f) => /^\\d{4}-\\d{2}-\\d{2}$/.test(f || '') && !Number.isNaN(Date.parse(f));\n\nconst volcar = (m, d, respuesta = false) => {\n  const frase = m.frase || textoCompleto;\n  if (['Gasto', 'Ingreso', 'Transferencia'].includes(m.tipo) && (!d.tipo || m.tipo !== d.tipo)) {\n    if (d.tipo) d.categoria = null;\n    d.tipo = m.tipo;\n  }\n  if (Number(m.monto) > 0) d.monto = Math.round(Number(m.monto) * 100) / 100;\n  if (fechaValida(m.fecha) && (!d.fecha || m.fecha !== hoyArg)) d.fecha = m.fecha;\n  d.fecha = d.fecha || hoyArg;\n  if (m.descripcion && !d.descripcion) d.descripcion = String(m.descripcion).slice(0, 200);\n  d.aviso = '';\n\n  for (const campo of d.tipo === 'Transferencia' ? ['origen', 'destino'] : ['origen']) {\n    const raw = m['cuenta_' + campo];\n    if (!raw) continue;\n    const r = ubicarCuenta(raw, frase);\n    if (r.id) { d[campo] = r.id; d['cand_' + campo] = []; }\n    else if (!d[campo]) d['cand_' + campo] = r.cand;\n  }\n  // Si contesta la pregunta nombrando una sola cuenta, alcanza aunque la IA no la haya separado\n  if (d.tipo !== 'Transferencia' && !d.origen && respuesta) {\n    const dichas = cuentas.filter(c => ubicarCuenta(c.nombre, textoCompleto).id === c.id);\n    if (dichas.length === 1) { d.origen = dichas[0].id; d.cand_origen = []; }\n  }\n  // \"de mp a mp ana\": el origen solo puede ser el otro Mercado Pago\n  if (d.tipo === 'Transferencia') {\n    for (const [campo, otro] of [['origen', 'destino'], ['destino', 'origen']]) {\n      const resto = (d['cand_' + campo] || []).filter(id => id !== d[otro]);\n      if (!d[campo] && d[otro] && resto.length === 1 && d['cand_' + campo].length > 1) { d[campo] = resto[0]; d['cand_' + campo] = []; }\n    }\n  } else {\n    d.destino = null;\n  }\n  revisarCuentas(st, d);\n\n  const origen = cuentaPorId(st, d.origen);\n  if (m.moneda === 'USD' && palabras(frase).includes('usd')) {\n    d.moneda = 'USD';\n    if (origen && origen.moneda !== 'USD') {\n      d.aviso = `Dijiste dólares, pero ${origen.nombre} es una cuenta en pesos.`;\n      d.origen = null;\n      d.solo_usd = true;\n    } else if (!origen) d.solo_usd = true;\n  }\n\n  if (d.tipo === 'Gasto' || d.tipo === 'Ingreso') {\n    let cat = catPorNombre(m.categoria, d.tipo);\n    // \"Sin identificar\" solo si el usuario lo dijo; si no, se pregunta\n    if (cat && /^sin identificar/.test(claveNota(cat.nombre)) && !/\\b(no se|ni idea|no me acuerdo|sin identificar)\\b/.test(claveNota(textoCompleto))) cat = undefined;\n    const h = deHistorial(d.descripcion, d.tipo);\n    if (esGastoTarjetaObligatorio(d.tipo, frase, d.descripcion)) d.categoria = catPorNombre('Tarjeta', 'Gasto')?.id || null;\n    else if (cat && m.categoria_segura) d.categoria = cat.id;\n    else if (!d.categoria && h.segura) d.categoria = h.segura;\n    if (!d.categoria) {\n      const sug = (m.categorias_sugeridas || []).map(n => catPorNombre(n, d.tipo)?.id);\n      const nuevas = [...new Set([h.parecidas[0], cat?.id, ...sug, h.parecidas[1]].filter(Boolean))].slice(0, 3);\n      if (nuevas.length) d.sugeridas = nuevas;\n    }\n  }\n  return d;\n};\n\nconst recibidos = (data.movimientos || []).slice(0, 20);\nif (!recibidos.length) {\n  return responder([encabezado, 'No encontré ningún movimiento para cargar. Decime el monto, la cuenta y en qué fue.'].filter(Boolean).join('\\n\\n'));\n}\n\n// Los catálogos quedan guardados con los pendientes para que los botones respondan sin consultar la base\nst.cuentas = cuentas.map(({ id, nombre, moneda }) => ({ id, nombre, moneda }));\nst.categorias = (categorias || []).map(({ id, nombre, tipo }) => ({ id, nombre, tipo }));\nconst usos = {};\nfor (const h of hist) usos[h.c] = (usos[h.c] || 0) + h.n;\nst.frecuentes = Object.keys(usos).map(Number).sort((a, b) => usos[b] - usos[a]);\n\nrecibidos.forEach((m, i) => {\n  if (i === 0 && data.responde_pendiente && st.items.length) volcar(m, st.items[0], true);\n  else st.items.push(volcar(m, { id: ++st.sig, origen: null, destino: null, categoria: null, moneda: 'ARS' }));\n});\n\ndelete staticData.ultimoListado[chatId];\ndelete staticData.desambiguacionPendiente[chatId];\nreturn [{ json: avanzar(staticData, chatId, st, encabezado), pairedItem: { item: 0 } }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4144,
+        48
+      ],
+      "id": "22ea3793-a0e1-462d-a4ee-65c3b7da3aee",
+      "name": "FIN - Parsear IA"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Un guardado a la vez. Si el mismo mensaje se procesa dos veces, la segunda no vuelve a cargar lo mismo.\nSELECT pg_advisory_xact_lock(20261218);\nWITH datos AS (\n  SELECT d.*, ROW_NUMBER() OVER () AS orden\n  FROM json_to_recordset($1::json) AS d(\n    fecha date, tipo text, monto numeric, moneda text,\n    cuenta_origen_id int, cuenta_destino_id int, categoria_id int, descripcion text\n  )\n), repetido AS (\n  SELECT BOOL_AND(EXISTS (\n    SELECT 1 FROM movimientos m\n    WHERE m.metodo = 'Bot' AND m.creado_en > clock_timestamp() - INTERVAL '45 seconds'\n      AND m.fecha = d.fecha AND m.tipo = d.tipo AND m.monto = d.monto AND m.moneda = d.moneda\n      AND m.cuenta_origen_id = d.cuenta_origen_id\n      AND m.cuenta_destino_id IS NOT DISTINCT FROM d.cuenta_destino_id\n      AND m.categoria_id IS NOT DISTINCT FROM d.categoria_id\n      AND m.descripcion IS NOT DISTINCT FROM d.descripcion\n  )) AS si\n  FROM datos d\n), nuevos AS (\n  INSERT INTO movimientos (fecha, tipo, monto, moneda, cuenta_origen_id, cuenta_destino_id, categoria_id, descripcion, metodo)\n  SELECT fecha, tipo, monto, moneda, cuenta_origen_id, cuenta_destino_id, categoria_id, descripcion, 'Bot'\n  FROM datos\n  WHERE NOT (SELECT si FROM repetido)\n  ORDER BY orden\n  RETURNING *\n)\nSELECT n.id, TO_CHAR(n.fecha, 'YYYY-MM-DD') AS fecha, n.tipo, n.monto, n.moneda, n.descripcion,\n       co.nombre AS cuenta_origen, cd.nombre AS cuenta_destino, cat.nombre AS categoria, r.si AS repetido\nFROM repetido r\nLEFT JOIN nuevos n ON TRUE\nLEFT JOIN cuentas co ON co.id = n.cuenta_origen_id\nLEFT JOIN cuentas cd ON cd.id = n.cuenta_destino_id\nLEFT JOIN categorias cat ON cat.id = n.categoria_id\nORDER BY n.id;\n",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.movimientos) ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        4832,
+        -528
+      ],
+      "id": "4d832abb-4fab-4616-8254-acd3e64d4afb",
+      "name": "FIN - Guardar Movimiento",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const pedido = $('FIN - Switch Acciones').first().json;\nconst filas = $input.all().map(i => i.json).filter(r => r.id);\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst plata = (n, mon) => (mon === 'USD' ? 'US$ ' : '$') + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 });\n\nconst bloques = [];\nconst teclado = [];\nif (pedido.encabezado) bloques.push(pedido.encabezado);\n\nif (!filas.length && $input.all().some(i => i.json.repetido === true)) {\n  bloques.push('ℹ️ Eso ya lo había guardado recién, no lo dupliqué. Si fue otro igual, mandámelo de nuevo en un minuto.');\n} else if (!filas.length) {\n  bloques.push(`⚠️ No pude guardar ${pedido.movimientos.length === 1 ? 'el movimiento' : `los ${pedido.movimientos.length} movimientos`}. Mandámelo de nuevo en un ratito.`);\n} else if (filas.length === 1) {\n  const r = filas[0];\n  bloques.push([\n    `✅ <b>${esc(r.tipo)} ${r.tipo === 'Transferencia' ? 'registrada' : 'registrado'} (#${r.id})</b>`,\n    `• Monto: ${r.tipo === 'Gasto' ? '-' : r.tipo === 'Ingreso' ? '+' : '⇄ '}${plata(r.monto, r.moneda)} ${esc(r.moneda)}`,\n    ...(r.tipo === 'Transferencia'\n      ? [`• Origen: ${esc(r.cuenta_origen)}`, `• Destino: ${esc(r.cuenta_destino)}`]\n      : [`• Cuenta: ${esc(r.cuenta_origen)}`, `• Categoría: ${esc(r.categoria)}`]),\n    `• Fecha: ${esc(r.fecha)}`,\n    ...(r.descripcion ? [`• Nota: ${esc(r.descripcion)}`] : [])\n  ].join('\\n'));\n} else {\n  const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' });\n  bloques.push(`✅ <b>Guardé ${filas.length} movimientos</b>\\n` + filas.map((r, i) => {\n    const detalle = r.tipo === 'Transferencia'\n      ? `${esc(r.cuenta_origen)} → ${esc(r.cuenta_destino)}`\n      : `${esc(r.categoria)} · ${esc(r.cuenta_origen)}`;\n    const signo = r.tipo === 'Gasto' ? '-' : r.tipo === 'Ingreso' ? '+' : '⇄ ';\n    return `${i + 1}. <b>${signo}${plata(r.monto, r.moneda)}</b> · ${detalle}${r.descripcion ? ` · <i>${esc(r.descripcion)}</i>` : ''}${r.fecha === hoy ? '' : ` · ${esc(r.fecha)}`}`;\n  }).join('\\n'));\n}\n\nif (pedido.pregunta) {\n  bloques.push(pedido.pregunta.text);\n  teclado.push(...pedido.pregunta.reply_markup.inline_keyboard);\n}\n\nconst borrar = filas.map((r, i) => ({\n  text: filas.length === 1 ? (pedido.pregunta ? '🗑️ Borrar el que ya guardé' : '🗑️ Borrar') : `🗑️ ${i + 1}`,\n  callback_data: `del_ask:${r.id}`\n}));\nfor (let i = 0; i < borrar.length; i += 5) teclado.push(borrar.slice(i, i + 5));\n\nreturn [{\n  json: { chatId: pedido.chatId, text: bloques.join('\\n\\n'), ...(teclado.length ? { reply_markup: { inline_keyboard: teclado } } : {}) },\n  pairedItem: { item: 0 }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5056,
+        -528
+      ],
+      "id": "30f8d84c-dd04-4db1-ba0e-67ec6e79753c",
+      "name": "FIN - Formatear Confirmación"
+    },
+    {
+      "parameters": {
+        "jsCode": "const resp = $('FIN - Parsear IA').item.json.respuesta_consulta || 'No pude procesar la consulta.';\nconst text = String(resp).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n\nconst msgs = $('04 - Filtrar Updates').all();\nconst chatId = (msgs[$itemIndex] || msgs[0]).json.message.chat.id;\n\nreturn [{\n  json: { text, chat_id: chatId },\n  pairedItem: { item: $itemIndex }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5088,
+        432
+      ],
+      "id": "9e835f9b-c77b-421d-8c92-d842b7a61787",
+      "name": "FIN - Formatear Consulta"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id || $('04 - Filtrar Updates').item.json.message.chat.id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5632,
+        -752
+      ],
+      "id": "f702cf36-b1cc-4cec-89aa-b9cc90d00595",
+      "name": "TG - Enviar Mensaje",
+      "retryOnFail": false,
+      "waitBetweenTries": 1500
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// ===== Funciones compartidas: este bloque es idéntico en \"05b - Router Rápido\" y \"FIN - Parsear IA\" =====\nconst TTL_PENDIENTES_MS = 2 * 60 * 60 * 1000;\n\nconst escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\n// Unifica acentos, apodos y abreviaturas: \"MP Ana\" y \"mercado pago ana\" dan el mismo resultado\nconst normCuenta = (s) => String(s ?? '')\n  .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()\n  .replace(/u\\$[sd]?|us\\$/g, ' usd ')\n  .replace(/\\b(?:mercado\\s*pago|m\\.?\\s?p|eme\\s*pe)\\b/g, ' mercadopago ')\n  .replace(/\\b(?:efectivo|efvo|efect|cash)\\b/g, 'efectivo')\n  .replace(/\\bpay\\s*pal\\b/g, 'paypal')\n  .replace(/\\b(?:dolar|dolares|usd)\\b/g, 'usd')\n  .replace(/\\b(?:peso|pesos|ars)\\b/g, 'ars')\n  .replace(/[^a-z0-9]+/g, ' ').trim();\n\nconst PALABRAS_VACIAS = new Set(['en', 'de', 'del', 'desde', 'con', 'por', 'la', 'el', 'lo', 'los', 'las', 'a', 'al', 'para', 'y', 'mi', 'su',\n  'es', 'era', 'fue', 'salio', 'entro', 'cuenta', 'monto', 'invertido', 'categoria', 'un', 'una']);\nconst palabras = (s) => normCuenta(s).split(' ').filter(t => t && !PALABRAS_VACIAS.has(t));\nconst esMoneda = (t) => t === 'usd' || t === 'ars';\nconst palabrasCuenta = (c) => [...new Set([...palabras(c.nombre), c.moneda === 'USD' ? 'usd' : 'ars'])];\n\n// Cuentas cuyo nombre contiene todas las palabras dadas. Solo la moneda no alcanza para identificar una cuenta.\nconst cuentasCon = (toks, cuentas) => toks.some(t => !esMoneda(t))\n  ? cuentas.filter(c => { const pc = palabrasCuenta(c); return toks.every(t => pc.includes(t)); })\n  : [];\n\nconst buscarCuentas = (raw, cuentas) => {\n  const toks = [...new Set(palabras(raw))];\n  if (!toks.length) return [];\n  const directas = cuentasCon(toks, cuentas);\n  if (directas.length) return directas;\n  // Ignora palabras que no son de ninguna cuenta (\"mp ana de casa\")\n  return cuentasCon(toks.filter(t => cuentas.some(c => palabrasCuenta(c).includes(t))), cuentas);\n};\n\nconst plata = (n, moneda) => (moneda === 'USD' ? 'US$ ' : '$') + Number(n || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 });\n\n// Un pendiente guarda: id, fecha, tipo, monto, moneda, origen, destino, categoria (ids), descripcion, cand_origen, cand_destino, sugeridas, solo_usd, aviso\nconst faltante = (d) => {\n  if (!d.tipo) return 'tipo';\n  if (!(d.monto > 0)) return 'monto';\n  if (!d.origen) return 'origen';\n  if (d.tipo === 'Transferencia') return d.destino ? null : 'destino';\n  return d.categoria ? null : 'categoria';\n};\n\nconst cuentaPorId = (st, id) => st.cuentas.find(c => c.id === Number(id));\nconst categoriaPorId = (st, id) => st.categorias.find(c => c.id === Number(id));\n\nconst opcionesCuenta = (st, d, campo) => {\n  const otra = cuentaPorId(st, campo === 'origen' ? d.destino : d.origen);\n  const validas = st.cuentas.filter(c =>\n    c.id !== otra?.id &&\n    (!otra || c.moneda === otra.moneda) &&\n    (!d.solo_usd || c.moneda === 'USD'));\n  const cand = validas.filter(c => (d['cand_' + campo] || []).includes(c.id));\n  return cand.length > 1 ? cand : validas;\n};\n\nconst resumir = (st, d) => {\n  const partes = [`<b>${d.tipo || 'Movimiento'}</b>${d.monto > 0 ? ` de <b>${plata(d.monto, d.moneda)}</b>` : ''}`];\n  if (d.descripcion) partes.push(escHtml(d.descripcion));\n  const o = cuentaPorId(st, d.origen), de = cuentaPorId(st, d.destino), cat = categoriaPorId(st, d.categoria);\n  if (d.tipo === 'Transferencia' && (o || de)) partes.push(`${escHtml(o?.nombre || '¿?')} → ${escHtml(de?.nombre || '¿?')}`);\n  else if (o) partes.push(escHtml(o.nombre));\n  if (cat) partes.push(escHtml(cat.nombre));\n  return partes.join(' · ');\n};\n\nconst enFilas = (botones, n) => {\n  const filas = [];\n  for (let i = 0; i < botones.length; i += n) filas.push(botones.slice(i, i + n));\n  return filas;\n};\n\n// Pregunta por el primer dato que le falta al primer pendiente\nconst preguntar = (st, verTodas = false) => {\n  const d = st.items[0];\n  const campo = faltante(d);\n  const boton = (text, valor) => ({ text, callback_data: `p:${d.id}:${campo}:${valor}` });\n  let consulta = '';\n  let teclado = [];\n\n  if (campo === 'tipo') {\n    consulta = '¿Fue un gasto, un ingreso o una transferencia?';\n    teclado = enFilas([boton('Gasto', 'Gasto'), boton('Ingreso', 'Ingreso'), boton('Transferencia', 'Transferencia')], 3);\n  } else if (campo === 'monto') {\n    consulta = '¿De cuánto fue? Escribime el monto.';\n  } else if (campo === 'origen' || campo === 'destino') {\n    consulta = campo === 'destino' ? '¿A qué cuenta fue?' : (d.tipo === 'Ingreso' ? '¿A qué cuenta entró?' : '¿De qué cuenta salió?');\n    teclado = enFilas(opcionesCuenta(st, d, campo).map(c => boton(c.nombre, c.id)), 2);\n  } else {\n    const delTipo = st.categorias.filter(c => c.tipo === d.tipo);\n    const sugeridas = (d.sugeridas || []).map(id => categoriaPorId(st, id)).filter(Boolean);\n    const frecuentes = (st.frecuentes || []).map(id => delTipo.find(c => c.id === id)).filter(Boolean).slice(0, 6);\n    const lista = verTodas ? delTipo : (sugeridas.length ? sugeridas : frecuentes);\n    consulta = sugeridas.length && !verTodas ? '¿En qué categoría va? Te sugiero:' : '¿En qué categoría va?';\n    teclado = enFilas((lista.length ? lista : delTipo).map(c => boton(c.nombre, c.id)), verTodas ? 3 : 2);\n    if (!verTodas && lista.length) teclado.push([boton('📂 Otra', 0)]);\n  }\n  teclado.push([{ text: '❌ No guardar este', callback_data: `p:${d.id}:x:0` }]);\n\n  const aviso = d.aviso ? `⚠️ ${escHtml(d.aviso)}\\n` : '';\n  const quedan = st.items.length - 1;\n  return {\n    text: `❓ ${resumir(st, d)}\\n${aviso}${consulta}${quedan ? `\\n<i>Después te pregunto por ${quedan === 1 ? 'otro' : `otros ${quedan}`}.</i>` : ''}`,\n    reply_markup: { inline_keyboard: teclado }\n  };\n};\n\n// Completa un dato. Si origen y destino quedan incompatibles, vuelve a pedir el otro.\nconst completar = (st, d, campo, valor) => {\n  d.aviso = '';\n  if (campo === 'origen' || campo === 'destino') {\n    const elegida = cuentaPorId(st, valor);\n    if (!elegida) return false;\n    d[campo] = elegida.id;\n    d['cand_' + campo] = [];\n    revisarCuentas(st, d, campo === 'origen' ? 'destino' : 'origen');\n  } else if (campo === 'categoria') {\n    if (categoriaPorId(st, valor)?.tipo !== d.tipo) return false;\n    d.categoria = Number(valor);\n  } else {\n    d[campo] = valor;\n  }\n  return true;\n};\n\nconst revisarCuentas = (st, d, aBorrar = 'destino') => {\n  const o = cuentaPorId(st, d.origen);\n  const de = cuentaPorId(st, d.destino);\n  if (o && de && o.id === de.id) {\n    d[aBorrar] = null;\n    d.aviso = 'La cuenta de origen y la de destino no pueden ser la misma.';\n  } else if (o && de && o.moneda !== de.moneda) {\n    d[aBorrar] = null;\n    d.aviso = `No puedo pasar directo entre pesos y dólares (${o.nombre} y ${de.nombre}).`;\n  }\n  const ref = cuentaPorId(st, d.origen) || cuentaPorId(st, d.destino);\n  if (ref) d.moneda = ref.moneda;\n};\n\n// Saca de la cola lo que ya está completo y devuelve qué guardar\nconst sacarCompletos = (st) => {\n  const listos = st.items.filter(d => !faltante(d));\n  st.items = st.items.filter(d => faltante(d));\n  return listos.map(d => ({\n    fecha: d.fecha,\n    tipo: d.tipo,\n    monto: d.monto,\n    moneda: cuentaPorId(st, d.origen).moneda,\n    cuenta_origen_id: d.origen,\n    cuenta_destino_id: d.tipo === 'Transferencia' ? d.destino : null,\n    categoria_id: d.tipo === 'Transferencia' ? null : d.categoria,\n    descripcion: d.descripcion || ''\n  }));\n};\n\n// Arma la respuesta: guarda lo completo y, si queda algo dudoso, lo pregunta en el mismo mensaje\nconst avanzar = (staticData, chatId, st, encabezado = '') => {\n  const movimientos = sacarCompletos(st);\n  const pregunta = st.items.length ? preguntar(st) : null;\n  st.ts = Date.now();\n  if (st.items.length) staticData.pendientes[chatId] = st;\n  else delete staticData.pendientes[chatId];\n  if (movimientos.length) return { accion: 'registrar', chatId, movimientos, encabezado, pregunta };\n  return {\n    accion: 'responder_rapido',\n    chatId,\n    text: [encabezado, pregunta?.text].filter(Boolean).join('\\n\\n') || 'No quedó nada pendiente.',\n    ...(pregunta ? { reply_markup: pregunta.reply_markup } : {})\n  };\n};\n// ===== Fin de las funciones compartidas =====\n\nconst item = $input.item.json;\nconst staticData = $getWorkflowStaticData('global');\nstaticData.desambiguacionPendiente = staticData.desambiguacionPendiente || {};\nstaticData.ultimoListado = staticData.ultimoListado || {};\nstaticData.borradoPendiente = staticData.borradoPendiente || {};\nstaticData.pendientes = staticData.pendientes || {};\n\nconst TTL_MS = 10 * 60 * 1000;\nconst ahora = Date.now();\n\nconst norm = (s) => String(s || '')\n  .normalize('NFD')\n  .replace(/[\\u0300-\\u036f]/g, '')\n  .toLowerCase()\n  .replace(/\\bmercadopago\\b/g, 'mercado pago')\n  .replace(/\\bmp\\b/g, 'mercado pago')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .replace(/[!.,?]+$/g, '')\n  .trim();\n\nconst limpiarVencidos = (chatId) => {\n  if (staticData.desambiguacionPendiente[chatId] && ahora - staticData.desambiguacionPendiente[chatId].ts > TTL_MS) {\n    delete staticData.desambiguacionPendiente[chatId];\n  }\n  if (staticData.ultimoListado[chatId] && ahora - staticData.ultimoListado[chatId].ts > TTL_MS) {\n    delete staticData.ultimoListado[chatId];\n  }\n  if (staticData.borradoPendiente[chatId] && ahora - staticData.borradoPendiente[chatId].ts > TTL_MS) {\n    delete staticData.borradoPendiente[chatId];\n  }\n  if (staticData.pendientes[chatId] && ahora - staticData.pendientes[chatId].ts > TTL_PENDIENTES_MS) {\n    delete staticData.pendientes[chatId];\n  }\n};\n\n// A) Clic en botón Inline (callback_query)\nif (item.callback_query && item.callback_query.message?.chat?.id !== undefined) {\n  const cb = item.callback_query;\n  const chatId = String(cb.message.chat.id);\n  const callback_query_id = cb.id;\n  const partes = String(cb.data || '').split(':');\n  const cmd = partes[0];\n  limpiarVencidos(chatId);\n\n  if (cmd === 'cancel') {\n    delete staticData.borradoPendiente[chatId];\n    delete staticData.desambiguacionPendiente[chatId];\n    delete staticData.ultimoListado[chatId];\n    return {\n      json: {\n        _fast_path: true,\n        accion: 'responder_rapido',\n        chatId,\n        callback_query_id,\n        text: '❌ Acción cancelada. No se modificó nada.'\n      }\n    };\n  }\n\n  // Respuesta con botón a un movimiento pendiente: p:<pendiente>:<dato>:<valor>\n  if (cmd === 'p') {\n    const st = staticData.pendientes[chatId];\n    const d = st?.items?.[0];\n    const campo = partes[2];\n    const listo = (json) => ({ json: { _fast_path: true, callback_query_id, ...json } });\n    if (!d || String(d.id) !== partes[1] || (campo !== 'x' && campo !== faltante(d))) {\n      return listo({ accion: 'responder_rapido', chatId, text: '⚠️ Ese botón ya no sirve: ese dato ya se completó o venció.' });\n    }\n    if (campo === 'x') {\n      const texto = `❌ No guardé: ${resumir(st, d)}`;\n      st.items.shift();\n      return listo(avanzar(staticData, chatId, st, texto));\n    }\n    if (campo === 'categoria' && partes[3] === '0') {\n      st.ts = ahora;\n      return listo({ accion: 'responder_rapido', chatId, ...preguntar(st, true) });\n    }\n    completar(st, d, campo, partes[3]);\n    return listo(avanzar(staticData, chatId, st));\n  }\n\n  if (cmd === 'pick_acc') {\n    const ctaId = Number(partes[1]) || 0;\n    const op = partes[2] || 'list';\n    const lim = Math.min(Math.max(Number(partes[3]) || 5, 1), 20);\n    delete staticData.desambiguacionPendiente[chatId];\n\n    if (op === 'last_del') {\n      return { json: { _fast_path: true, accion: 'buscar_para_borrar', movimiento_id: 0, cuenta_id: ctaId, chatId, callback_query_id } };\n    }\n    if (op === 'bal') {\n      return { json: { _fast_path: true, accion: 'ver_saldos', cuenta_id: ctaId, chatId, callback_query_id } };\n    }\n    return { json: { _fast_path: true, accion: 'listar_movs', cuenta_id: ctaId, limite: lim, chatId, callback_query_id } };\n  }\n\n  if (cmd === 'del_ask') {\n    const movId = Number(partes[1]) || 0;\n    return { json: { _fast_path: true, accion: 'buscar_para_borrar', movimiento_id: movId, cuenta_id: 0, chatId, callback_query_id } };\n  }\n\n  if (cmd === 'del_ok') {\n    const movId = Number(partes[1]) || 0;\n    const pendDel = staticData.borradoPendiente[chatId];\n    if (!pendDel || Number(pendDel.id) !== movId) {\n      return {\n        json: {\n          _fast_path: true,\n          accion: 'responder_rapido',\n          chatId,\n          callback_query_id,\n          text: '⚠️ Esa confirmación venció o ya fue usada. Volvé a pedir el borrado si lo necesitás.'\n        }\n      };\n    }\n    delete staticData.borradoPendiente[chatId];\n    delete staticData.ultimoListado[chatId];\n    return { json: { _fast_path: true, accion: 'borrar_mov', movimiento_id: movId, chatId, callback_query_id } };\n  }\n\n  return { json: { _fast_path: true, accion: 'responder_rapido', chatId, callback_query_id, text: 'Botón no reconocido.' } };\n}\n\n// B) Atajos de texto determinísticos (solo si hay estado pendiente)\nconst chatIdRaw = item.message?.chat?.id;\nconst txt = typeof item.message?.text === 'string' ? item.message.text.trim() : '';\n\nif (chatIdRaw !== undefined && chatIdRaw !== null && txt) {\n  const chatIdTxt = String(chatIdRaw);\n  const txtNorm = norm(txt);\n  limpiarVencidos(chatIdTxt);\n\n  const esCancel = /^(no|cancelar|cancela|deja|dejalo|nope)$/.test(txtNorm);\n  const esConfirm = /^(si|dale|confirmo|ok|hacelo|borrar|borralo)$/.test(txtNorm);\n\n  // 1) Confirmación o rechazo manual de borrado pendiente\n  const pendDel = staticData.borradoPendiente[chatIdTxt];\n  if (pendDel) {\n    if (esCancel) {\n      delete staticData.borradoPendiente[chatIdTxt];\n      return { json: { _fast_path: true, accion: 'responder_rapido', chatId: chatIdTxt, text: '❌ Borrado cancelado. No se tocó nada.' } };\n    }\n    if (esConfirm) {\n      const targetId = pendDel.id;\n      delete staticData.borradoPendiente[chatIdTxt];\n      delete staticData.ultimoListado[chatIdTxt];\n      return { json: { _fast_path: true, accion: 'borrar_mov', movimiento_id: targetId, chatId: chatIdTxt } };\n    }\n    delete staticData.borradoPendiente[chatIdTxt];\n  }\n\n  // 2) Desambiguación de cuenta pendiente (ej: \"1\", \"2\", \"ana\", \"mp ana\")\n  const pendDisamb = staticData.desambiguacionPendiente[chatIdTxt];\n  if (pendDisamb) {\n    if (esCancel) {\n      delete staticData.desambiguacionPendiente[chatIdTxt];\n      return { json: { _fast_path: true, accion: 'responder_rapido', chatId: chatIdTxt, text: '❌ Cancelado.' } };\n    }\n    let elegida = null;\n    if (/^\\d{1,2}$/.test(txtNorm)) {\n      const idx = parseInt(txtNorm, 10);\n      if (idx >= 1 && idx <= pendDisamb.candidatos.length) elegida = pendDisamb.candidatos[idx - 1];\n    } else {\n      const hits = buscarCuentas(txt, pendDisamb.candidatos);\n      if (hits.length === 1) elegida = hits[0];\n    }\n\n    if (elegida) {\n      const { op, limite } = pendDisamb;\n      delete staticData.desambiguacionPendiente[chatIdTxt];\n      if (op === 'last_del') {\n        return { json: { _fast_path: true, accion: 'buscar_para_borrar', movimiento_id: 0, cuenta_id: elegida.id, chatId: chatIdTxt } };\n      }\n      if (op === 'bal') {\n        return { json: { _fast_path: true, accion: 'ver_saldos', cuenta_id: elegida.id, chatId: chatIdTxt } };\n      }\n      return { json: { _fast_path: true, accion: 'listar_movs', cuenta_id: elegida.id, limite: limite || 5, chatId: chatIdTxt } };\n    }\n    delete staticData.desambiguacionPendiente[chatIdTxt];\n  }\n\n  // 2b) Respuesta escrita a un movimiento pendiente. Si no es claramente la respuesta, sigue a Gemini.\n  const stPend = staticData.pendientes[chatIdTxt];\n  const dPend = stPend?.items?.[0];\n  if (dPend) {\n    const listo = (json) => ({ json: { _fast_path: true, ...json } });\n    if (esCancel) {\n      const texto = `❌ No guardé: ${resumir(stPend, dPend)}`;\n      stPend.items.shift();\n      return listo(avanzar(staticData, chatIdTxt, stPend, texto));\n    }\n    const campo = faltante(dPend);\n    let valor = null;\n    if (campo === 'origen' || campo === 'destino') {\n      const opciones = opcionesCuenta(stPend, dPend, campo);\n      const dichas = palabras(txt);\n      // Todas las palabras tienen que ser de la cuenta: \"banco\" sí, \"banco 500 nafta\" no\n      const hits = dichas.length ? cuentasCon(dichas, opciones) : [];\n      if (hits.length === 1) valor = hits[0].id;\n    } else if (campo === 'categoria') {\n      const limpio = (s) => palabras(s).join(' ');\n      const dicho = limpio(txt);\n      const delTipo = stPend.categorias.filter(c => c.tipo === dPend.tipo);\n      const buscada = /^(no se|ni idea|no me acuerdo|sin identificar)$/.test(txtNorm) ? 'sin identificar' : dicho;\n      valor = delTipo.find(c => buscada && limpio(c.nombre) === buscada)?.id ?? null;\n    } else if (campo === 'monto') {\n      const m = txtNorm.match(/^\\$?\\s*(\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,(\\d{1,2}))?\\s*(mil|k|lucas?)?$/);\n      if (m) valor = Number(`${m[1].replace(/\\./g, '')}.${m[2] || 0}`) * (m[3] ? 1000 : 1);\n      if (!(valor > 0)) valor = null;\n    } else if (campo === 'tipo') {\n      valor = { gasto: 'Gasto', ingreso: 'Ingreso', transferencia: 'Transferencia' }[txtNorm] || null;\n    }\n    if (valor !== null && completar(stPend, dPend, campo, valor)) {\n      return listo(avanzar(staticData, chatIdTxt, stPend));\n    }\n  }\n\n  // 3) Selección numérica del último listado (si hay borrador activo, exige decir \"borra N\")\n  const ult = staticData.ultimoListado[chatIdTxt];\n  const hayBorrador = Boolean(staticData.pendientes[chatIdTxt]);\n  const mNum = hayBorrador\n    ? txtNorm.match(/^(?:borra|elimina)\\s+(?:el\\s+)?(\\d{1,2})$/)\n    : txtNorm.match(/^(?:(?:borra|elimina)\\s+(?:el\\s+)?)?(\\d{1,2})$/);\n\n  if (ult && mNum) {\n    const idx = parseInt(mNum[1], 10);\n    if (idx >= 1 && idx <= ult.items.length) {\n      return {\n        json: {\n          _fast_path: true,\n          accion: 'buscar_para_borrar',\n          movimiento_id: ult.items[idx - 1].id,\n          cuenta_id: 0,\n          chatId: chatIdTxt\n        }\n      };\n    }\n  }\n}\n\n// C) Flujo normal (Audio / Gemini)\nreturn { json: { ...item, _fast_path: false } };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        288
+      ],
+      "id": "abc36a71-f600-4f23-834c-b925f4bd7184",
+      "name": "05b - Router Rápido"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "025b7581-9b36-4478-9109-3362e41d4885",
+              "leftValue": "={{ $json._fast_path }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2208,
+        288
+      ],
+      "id": "7a68eb62-efc6-473a-95c4-b0b417ae5acb",
+      "name": "05c - ¿Es Atajo Rápido?"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "138ce343-4903-42c2-a60c-2bb80687ff11",
+              "leftValue": "={{ Boolean($json.callback_query_id) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        4016,
+        448
+      ],
+      "id": "a3edfa38-b0fd-4ea3-9e6a-eb42ac95f645",
+      "name": "05d - ¿Es Botón?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot__TELEGRAM_BOT_TOKEN__/answerCallbackQuery",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { callback_query_id: $json.callback_query_id } }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4464,
+        432
+      ],
+      "id": "b93162e2-7cac-4ca0-afeb-99e32f1a4a66",
+      "name": "TG - Responder Boton",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "registrar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "36c390fb-547b-4cd2-baac-50f17e1a9d19"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FIN - Guardar Movimiento"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "b48632c8-9a9b-41f0-97b9-5690bdd86b8e",
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "ver_saldos",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FIN - PG Ver Saldos"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "e3e9e343-d411-4056-8daa-5dbbc5922e85",
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "listar_movs",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FIN - PG Listar Movs"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "62060513-31c3-4583-be15-ef91a430403f",
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "buscar_para_borrar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FIN - PG Buscar Mov"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "33e9951e-103a-4977-a291-42faf2f7b1ae",
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "borrar_mov",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FIN - PG Borrar Mov"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "f0632fdf-348c-4ff2-8ecb-07f7a65c90f7",
+                    "leftValue": "={{ $json.accion }}",
+                    "rightValue": "responder_rapido",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "TG - Enviar con Botones"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        4352,
+        0
+      ],
+      "id": "a4d06cb2-bf28-4996-8019-1ff1270895b4",
+      "name": "FIN - Switch Acciones"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  c.id,\n  c.nombre,\n  COALESCE(c.moneda, v.moneda, 'ARS') AS moneda,\n  COALESCE(v.saldo_actual, 0)::numeric AS saldo_actual,\n  {{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }} AS filtro_cuenta_id,\n  '{{ String($json.chatId).replace(/[^0-9-]/g, \"\") || \"0\" }}'::bigint AS chat_id\nFROM cuentas c\nLEFT JOIN vista_saldos_cuentas v ON v.id = c.id\nWHERE c.activa = TRUE\n  AND (\n    ({{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }} = 0 AND v.incluir_total = TRUE)\n    OR c.id = {{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }}\n  )\nORDER BY c.id;\n",
+        "options": {
+          "queryReplacement": "=={{ [ $json.fecha, $json.tipo, $json.monto, $json.moneda, $json.cuenta_origen_id, $json.cuenta_destino_id, $json.categoria_id, $json.descripcion ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        4832,
+        -352
+      ],
+      "id": "2bc9caee-f9ca-4c01-b8e9-44ebaa8939f5",
+      "name": "FIN - PG Ver Saldos",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r.id);\nconst chatId = rows[0]?.chat_id || $('FIN - Switch Acciones').first().json.chatId;\nconst escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst fmt = (n, mon) => (mon === 'USD' ? 'US$ ' : '$') + Number(n || 0).toLocaleString('es-AR', {\n  minimumFractionDigits: mon === 'USD' ? 2 : 0,\n  maximumFractionDigits: 2\n});\n\nif (!rows.length) {\n  return [{ json: { chatId, text: 'No hay cuentas habilitadas para mostrar.' } }];\n}\n\nif (Number(rows[0].filtro_cuenta_id) > 0) {\n  const r = rows[0];\n  return [{ json: { chatId, text: `💳 <b>${escHtml(r.nombre)}</b>\\nSaldo: <b>${fmt(r.saldo_actual, r.moneda)}</b>` } }];\n}\n\nconst total = rows.reduce((acc, r) => acc + Number(r.saldo_actual || 0), 0);\nconst lineas = rows.map(r => `• ${escHtml(r.nombre)}: <b>${fmt(r.saldo_actual, r.moneda)}</b>`);\nreturn [{\n  json: {\n    chatId,\n    text: `💰 <b>Total disponible (ARS)</b>\\nTotal: <b>${fmt(total, 'ARS')}</b>\\n\\n${lineas.join('\\n')}`\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5056,
+        -352
+      ],
+      "id": "4f28e698-477d-451f-811e-d629ae34c6dd",
+      "name": "FIN - Formatear Saldos"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  m.id,\n  TO_CHAR(m.fecha, 'DD/MM/YY') AS fecha,\n  m.tipo,\n  m.monto::numeric AS monto,\n  m.moneda,\n  m.cuenta_origen_id,\n  m.cuenta_destino_id,\n  co.nombre AS cuenta_origen,\n  cd.nombre AS cuenta_destino,\n  COALESCE(cat.nombre, '') AS categoria,\n  COALESCE(m.descripcion, '') AS nota,\n  {{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }} AS filtro_cuenta_id,\n  '{{ String($json.chatId).replace(/[^0-9-]/g, \"\") || \"0\" }}'::bigint AS chat_id\nFROM movimientos m\nJOIN cuentas co ON m.cuenta_origen_id = co.id\nLEFT JOIN cuentas cd ON m.cuenta_destino_id = cd.id\nLEFT JOIN categorias cat ON m.categoria_id = cat.id\nWHERE ({{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }} = 0\n   OR m.cuenta_origen_id = {{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }}\n   OR m.cuenta_destino_id = {{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }})\nORDER BY m.fecha DESC, m.id DESC\nLIMIT {{ Math.min(Math.max(parseInt($json.limite, 10) || 5, 1), 20) }};\n",
+        "options": {
+          "queryReplacement": "=={{ [ $json.fecha, $json.tipo, $json.monto, $json.moneda, $json.cuenta_origen_id, $json.cuenta_destino_id, $json.categoria_id, $json.descripcion ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        4832,
+        -160
+      ],
+      "id": "9b3437cd-d8c1-448f-bd9a-3cd0417f77b7",
+      "name": "FIN - PG Listar Movs",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r.id);\nconst chatId = rows[0]?.chat_id || $('FIN - Switch Acciones').first().json.chatId;\nconst escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nif (!rows.length) {\n  return [{ json: { chatId, text: 'No hay movimientos registrados para esa consulta.' } }];\n}\n\nconst ctaId = Number(rows[0].filtro_cuenta_id) || 0;\nlet titulo = `Últimos ${rows.length} movimientos`;\nif (ctaId) {\n  const r0 = rows[0];\n  const nombre = Number(r0.cuenta_origen_id) === ctaId ? r0.cuenta_origen : r0.cuenta_destino;\n  titulo = `Últimos ${rows.length} — ${escHtml(nombre)}`;\n}\n\nconst staticData = $getWorkflowStaticData('global');\nstaticData.ultimoListado = staticData.ultimoListado || {};\n\nconst itemsCache = [];\nconst lineas = rows.map((r, i) => {\n  const pref = r.moneda === 'USD' ? 'US$ ' : '$';\n  const montoFmt = Number(r.monto).toLocaleString('es-AR', {\n    minimumFractionDigits: r.moneda === 'USD' ? 2 : 0,\n    maximumFractionDigits: 2\n  });\n  let signo = '';\n  if (r.tipo === 'Ingreso') signo = '+';\n  else if (r.tipo === 'Gasto') signo = '-';\n  else if (r.tipo === 'Transferencia') {\n    if (ctaId && Number(r.cuenta_destino_id) === ctaId) signo = '+';\n    else if (ctaId) signo = '-';\n    else signo = '⇄ ';\n  }\n  const detalle = r.tipo === 'Transferencia'\n    ? `${escHtml(r.cuenta_origen)} → ${escHtml(r.cuenta_destino || '?')}`\n    : `${escHtml(r.categoria || 'Sin categoría')} (${escHtml(r.cuenta_origen)})`;\n  const nota = r.nota ? ` — <i>${escHtml(r.nota)}</i>` : '';\n  itemsCache.push({ id: Number(r.id) });\n  return `<b>${i + 1}.</b> #${r.id} | ${r.fecha} | <b>${signo}${pref}${montoFmt}</b> | ${detalle}${nota}`;\n});\n\nstaticData.ultimoListado[chatId] = { items: itemsCache, ts: Date.now() };\n\nconst botones = rows.map((r, i) => ({ text: `🗑️ ${i + 1}`, callback_data: `del_ask:${r.id}` }));\nconst inline_keyboard = [];\nfor (let i = 0; i < botones.length; i += 5) inline_keyboard.push(botones.slice(i, i + 5));\ninline_keyboard.push([{ text: '❌ Cerrar', callback_data: 'cancel' }]);\n\nreturn [{\n  json: {\n    chatId,\n    text: `📋 <b>${titulo}</b>\\n\\n${lineas.join('\\n')}\\n\\nTocá un botón para borrar o respondé con el número:`,\n    reply_markup: { inline_keyboard }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5056,
+        -160
+      ],
+      "id": "be769d27-c25f-49c5-aac0-337b12a4f436",
+      "name": "FIN - Formatear Lista"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  m.id,\n  TO_CHAR(m.fecha, 'DD/MM/YY') AS fecha,\n  m.tipo,\n  m.monto::numeric AS monto,\n  m.moneda,\n  co.nombre AS cuenta_origen,\n  cd.nombre AS cuenta_destino,\n  COALESCE(cat.nombre, '') AS categoria,\n  COALESCE(m.descripcion, '') AS nota,\n  '{{ String($json.chatId).replace(/[^0-9-]/g, \"\") || \"0\" }}'::bigint AS chat_id\nFROM movimientos m\nJOIN cuentas co ON m.cuenta_origen_id = co.id\nLEFT JOIN cuentas cd ON m.cuenta_destino_id = cd.id\nLEFT JOIN categorias cat ON m.categoria_id = cat.id\nWHERE (\n  ({{ Math.max(0, Math.trunc(Number($json.movimiento_id) || 0)) }} > 0\n    AND m.id = {{ Math.max(0, Math.trunc(Number($json.movimiento_id) || 0)) }})\n  OR\n  ({{ Math.max(0, Math.trunc(Number($json.movimiento_id) || 0)) }} = 0\n    AND ({{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }} = 0\n         OR m.cuenta_origen_id = {{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }}\n         OR m.cuenta_destino_id = {{ Math.max(0, Math.trunc(Number($json.cuenta_id) || 0)) }}))\n)\nORDER BY m.fecha DESC, m.id DESC\nLIMIT 1;\n",
+        "options": {
+          "queryReplacement": "=={{ [ $json.fecha, $json.tipo, $json.monto, $json.moneda, $json.cuenta_origen_id, $json.cuenta_destino_id, $json.categoria_id, $json.descripcion ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        4832,
+        32
+      ],
+      "id": "7dc20624-a7a5-4de0-a338-6df21e66733d",
+      "name": "FIN - PG Buscar Mov",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH deleted AS (\n  DELETE FROM movimientos\n  WHERE id = {{ Math.max(0, Math.trunc(Number($json.movimiento_id) || 0)) }}\n  RETURNING *\n)\nSELECT\n  d.id,\n  TO_CHAR(d.fecha, 'YYYY-MM-DD') AS fecha,\n  d.tipo,\n  d.monto::numeric AS monto,\n  d.moneda,\n  co.nombre AS cuenta_origen,\n  cd.nombre AS cuenta_destino,\n  COALESCE(cat.nombre, '') AS categoria,\n  COALESCE(d.descripcion, '') AS descripcion,\n  '{{ String($json.chatId).replace(/[^0-9-]/g, \"\") || \"0\" }}'::bigint AS chat_id\nFROM deleted d\nJOIN cuentas co ON d.cuenta_origen_id = co.id\nLEFT JOIN cuentas cd ON d.cuenta_destino_id = cd.id\nLEFT JOIN categorias cat ON d.categoria_id = cat.id;\n",
+        "options": {
+          "queryReplacement": "=={{ [ $json.fecha, $json.tipo, $json.monto, $json.moneda, $json.cuenta_origen_id, $json.cuenta_destino_id, $json.categoria_id, $json.descripcion ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        4832,
+        240
+      ],
+      "id": "8a4614fc-c942-4775-9b60-d7834cb1d2a7",
+      "name": "FIN - PG Borrar Mov",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot__TELEGRAM_BOT_TOKEN__/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  chat_id: $json.chatId,\n  text: $json.text,\n  parse_mode: 'HTML',\n  ...($json.reply_markup ? { reply_markup: $json.reply_markup } : {})\n}) }}\n",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        5728,
+        128
+      ],
+      "id": "656f796d-a276-489b-8a50-9f46cc3dcfa6",
+      "name": "TG - Enviar con Botones"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r.id);\nconst chatId = rows[0]?.chat_id || $('FIN - Switch Acciones').first().json.chatId;\nconst escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nif (!rows.length) {\n  return [{ json: { chatId, text: '⚠️ No encontré ese movimiento (puede que ya haya sido eliminado).' } }];\n}\n\nconst d = rows[0];\nconst staticData = $getWorkflowStaticData('global');\nstaticData.borradoPendiente = staticData.borradoPendiente || {};\nstaticData.borradoPendiente[chatId] = { id: Number(d.id), ts: Date.now() };\n\nconst pref = d.moneda === 'USD' ? 'US$ ' : '$';\nconst monto = Number(d.monto).toLocaleString('es-AR', {\n  minimumFractionDigits: d.moneda === 'USD' ? 2 : 0,\n  maximumFractionDigits: 2\n});\nconst cuentaTxt = d.tipo === 'Transferencia'\n  ? `${escHtml(d.cuenta_origen)} → ${escHtml(d.cuenta_destino || '?')}`\n  : escHtml(d.cuenta_origen);\n\nreturn [{\n  json: {\n    chatId,\n    text: `⚠️ <b>¿Confirmás eliminar este movimiento (#${d.id})?</b>\\n• Fecha: ${d.fecha}\\n• Tipo: ${escHtml(d.tipo)}\\n• Monto: <b>${pref}${monto} ${d.moneda}</b>\\n• Cuenta: ${cuentaTxt}\\n• Categoría: ${escHtml(d.categoria || '-')}\\n• Nota: ${escHtml(d.nota || '-')}\\n\\nConfirmá con el botón o respondé <b>SI</b> / <b>NO</b>:`,\n    reply_markup: {\n      inline_keyboard: [[\n        { text: '✅ Sí, borrar', callback_data: `del_ok:${d.id}` },\n        { text: '❌ Cancelar', callback_data: 'cancel' }\n      ]]\n    }\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5056,
+        32
+      ],
+      "id": "f857095f-c64e-4291-a011-1ccb2afbf04a",
+      "name": "FIN - Pedir Confirmacion"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json).filter(r => r.id);\nconst chatId = rows[0]?.chat_id || $('FIN - Switch Acciones').first().json.chatId;\nconst escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n\nif (!rows.length) {\n  return [{ json: { chatId, text: '⚠️ No se borró nada: ese ID ya no existe.' } }];\n}\n\nconst d = rows[0];\nconst pref = d.moneda === 'USD' ? 'US$ ' : '$';\nconst monto = Number(d.monto).toLocaleString('es-AR', {\n  minimumFractionDigits: d.moneda === 'USD' ? 2 : 0,\n  maximumFractionDigits: 2\n});\nconst cuentaTxt = d.tipo === 'Transferencia'\n  ? `${escHtml(d.cuenta_origen)} → ${escHtml(d.cuenta_destino || '?')}`\n  : escHtml(d.cuenta_origen);\n\nreturn [{\n  json: {\n    chatId,\n    text: `🗑️ <b>Movimiento eliminado (#${d.id})</b>\\n• Tipo: ${escHtml(d.tipo)}\\n• Monto: ${pref}${monto} ${d.moneda}\\n• Cuenta: ${cuentaTxt}\\n• Categoría: ${escHtml(d.categoria || '-')}\\n• Fecha: ${d.fecha}\\n• Nota: ${escHtml(d.descripcion || '-')}`\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5056,
+        224
+      ],
+      "id": "8d347592-7bee-4f95-bb25-76eece992e48",
+      "name": "FIN - Formatear Borrado"
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot__TELEGRAM_BOT_TOKEN__/getUpdates",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "offset",
+              "value": "={{ $json.update_id + 1 }}"
+            },
+            {
+              "name": "timeout",
+              "value": "0"
+            },
+            {
+              "name": "limit",
+              "value": "1"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1808,
+        160
+      ],
+      "id": "474438a4-c039-4347-90ed-cca8975db981",
+      "name": "04b - Confirmar Offset",
+      "retryOnFail": false,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "01 - Tick Polling": {
+      "main": [
+        [
+          {
+            "node": "02 - Preparar Offset",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "02 - Preparar Offset": {
+      "main": [
+        [
+          {
+            "node": "03 - Telegram GetUpdates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "03 - Telegram GetUpdates": {
+      "main": [
+        [
+          {
+            "node": "04 - Filtrar Updates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "04 - Filtrar Updates": {
+      "main": [
+        [
+          {
+            "node": "04b - Confirmar Offset",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "05 - ¿Hay Updates?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05 - ¿Hay Updates?": {
+      "main": [
+        [
+          {
+            "node": "05b - Router Rápido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - ¿Es Audio?": {
+      "main": [
+        [
+          {
+            "node": "FIN - GetFile Audio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - Preparar Texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - GetFile Audio": {
+      "main": [
+        [
+          {
+            "node": "FIN - Descargar Audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Descargar Audio": {
+      "main": [
+        [
+          {
+            "node": "FIN - Audio a Base64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Preparar Texto": {
+      "main": [
+        [
+          {
+            "node": "FIN - Leer Contexto DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Audio a Base64": {
+      "main": [
+        [
+          {
+            "node": "FIN - Leer Contexto DB",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Leer Contexto DB": {
+      "main": [
+        [
+          {
+            "node": "FIN - Armar Request Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Armar Request Gemini": {
+      "main": [
+        [
+          {
+            "node": "FIN - Consultar Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Consultar Gemini": {
+      "main": [
+        [
+          {
+            "node": "FIN - Parsear IA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Parsear IA": {
+      "main": [
+        [
+          {
+            "node": "FIN - Switch Acciones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Guardar Movimiento": {
+      "main": [
+        [
+          {
+            "node": "FIN - Formatear Confirmación",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Formatear Confirmación": {
+      "main": [
+        [
+          {
+            "node": "TG - Enviar con Botones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Formatear Consulta": {
+      "main": [
+        [
+          {
+            "node": "TG - Enviar Mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05b - Router Rápido": {
+      "main": [
+        [
+          {
+            "node": "05c - ¿Es Atajo Rápido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05c - ¿Es Atajo Rápido?": {
+      "main": [
+        [
+          {
+            "node": "05d - ¿Es Botón?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - ¿Es Audio?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "05d - ¿Es Botón?": {
+      "main": [
+        [
+          {
+            "node": "TG - Responder Boton",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "FIN - Switch Acciones",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - Switch Acciones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Switch Acciones": {
+      "main": [
+        [
+          {
+            "node": "FIN - Guardar Movimiento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - PG Ver Saldos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - PG Listar Movs",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - PG Buscar Mov",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - PG Borrar Mov",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "TG - Enviar con Botones",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "FIN - Formatear Consulta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - PG Ver Saldos": {
+      "main": [
+        [
+          {
+            "node": "FIN - Formatear Saldos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - PG Listar Movs": {
+      "main": [
+        [
+          {
+            "node": "FIN - Formatear Lista",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - PG Buscar Mov": {
+      "main": [
+        [
+          {
+            "node": "FIN - Pedir Confirmacion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - PG Borrar Mov": {
+      "main": [
+        [
+          {
+            "node": "FIN - Formatear Borrado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Formatear Saldos": {
+      "main": [
+        [
+          {
+            "node": "TG - Enviar con Botones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Formatear Lista": {
+      "main": [
+        [
+          {
+            "node": "TG - Enviar con Botones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Pedir Confirmacion": {
+      "main": [
+        [
+          {
+            "node": "TG - Enviar con Botones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FIN - Formatear Borrado": {
+      "main": [
+        [
+          {
+            "node": "TG - Enviar con Botones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "executionTimeout": 60,
+    "availableInMCP": false,
+    "timezone": "America/Argentina/Buenos_Aires",
+    "saveDataSuccessExecution": "none"
+  }
+}
